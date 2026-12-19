@@ -158,6 +158,11 @@ target_compile_options(test_check_constraint_split PRIVATE -ffunction-sections -
 set_property(TARGET test_check_constraint_split APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--gc-sections")
 target_link_libraries(test_check_constraint_split ${GLIB2_LIBRARIES} ${PCRE2_LIBRARY})
 add_test(NAME check_constraint_split COMMAND test_check_constraint_split)
+add_executable(test_deferred_objects test/unit/test_deferred_objects.c src/common.c)
+target_compile_options(test_deferred_objects PRIVATE -ffunction-sections -fdata-sections -fvisibility=hidden)
+set_property(TARGET test_deferred_objects APPEND_STRING PROPERTY LINK_FLAGS " -Wl,--gc-sections")
+target_link_libraries(test_deferred_objects ${GLIB2_LIBRARIES} ${PCRE2_LIBRARY})
+add_test(NAME deferred_objects COMMAND test_deferred_objects)
 
 # Issue #2302: a failed config file section parse must not revert options set
 # by earlier parses.

@@ -67,6 +67,8 @@ extern gchar                      *exec_per_thread;
 extern gchar                      *exec_per_thread_extension;
 extern gchar                     **exec_per_thread_cmd;
 extern gchar                      *optimize_keys_str;
+extern gchar                      *deferred_objects_str;
+extern guint                       deferred_objects_mask;
 extern gchar                      *checksum_str;
 extern enum encryption_option_mode encryption_option_mode;
 extern gchar                      *ignore_errors;

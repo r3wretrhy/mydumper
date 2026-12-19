@@ -263,6 +263,24 @@ with the `default_storage_engine` of `[myloader_session_variables]`, else of
 the one in the schema file, whether `--optimize-keys` creates the indexes after
 loading the data (`--optimize-keys-engines`, compared case-insensitively).
 
+`--deferred-objects` chooses, per element type, what stays in `CREATE TABLE`
+and what is added later. The types are `PRIMARY`, `UNIQUE`, `SECONDARY`,
+`FULLTEXT`, `SPATIAL`, `FOREIGN` and `CHECK`. A type that is not listed stays
+in `CREATE TABLE`. Each deferred type is added with its own `ALTER TABLE`.
+Index types are created when `--optimize-keys` says (after that table's data
+by default, or after every table). `FOREIGN` and `CHECK` are added after all
+the tables. The default is `SECONDARY,FULLTEXT,SPATIAL,FOREIGN`: a `UNIQUE`
+key is built with the table, so a duplicate row fails while the data is
+loaded. Add `UNIQUE` to the list to build it afterwards, as before.
+`--optimize-keys=SKIP` leaves the index types in `CREATE TABLE`.
+`--skip-indexes` drops `UNIQUE`, `SECONDARY`, `FULLTEXT` and `SPATIAL`.
+`--skip-constraints` drops `FOREIGN` and `CHECK`. A table section replaces the
+global list:
+```bash
+[`db`.`table`]
+deferred-objects = UNIQUE,FULLTEXT,FOREIGN
+```
+
 `split-partitions` dumps the partitions of the table in separate files, like
 `--split-partitions`, and `split-partitions = 0` turns the global option off
 for the table. `partition_regex` dumps only the partitions whose name matches

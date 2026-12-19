@@ -326,6 +326,7 @@ void load_per_table_info_from_key_file(GKeyFile *kf, GHashTable *cpt, struct fun
               (g_strcmp0(keys[j], OBJECT_TO_EXPORT) == 0) ||
               (g_strcmp0(keys[j], OBJECT_TO_IMPORT) == 0) ||
               (g_strcmp0(keys[j], ENGINE) == 0) ||
+              (g_strcmp0(keys[j], DEFERRED_OBJECTS) == 0) ||
               (g_strcmp0(keys[j], ROWS) == 0))
           {
             value = g_key_file_get_value(kf, groups[i], keys[j], &error);
@@ -2018,6 +2019,282 @@ int global_process_create_table_statement(gchar *statement, GString *create_tabl
   g_string_replace(create_table_statement, ",\n)", "\n)", 0);
   finish_alter_table(alter_table_statement);
   finish_alter_table(alter_table_constraint_statement);
+  return flag;
+}
+
+// One line of a SHOW CREATE TABLE body. CT_OTHER stays in CREATE TABLE
+// (columns, the closing options line, partitions).
+enum create_table_element
+{
+  CT_OTHER = 0,
+  CT_PRIMARY,
+  CT_UNIQUE,
+  CT_SECONDARY,
+  CT_SPATIAL,
+  CT_FULLTEXT,
+  CT_CHECK,
+  CT_FOREIGN,
+  CT_ELEMENT_COUNT
+};
+
+struct deferred_bucket
+{
+  GString *sql;
+  guint    count;
+  gboolean separate;
+};
+
+static gboolean keyword_at(const gchar *p, const gchar *keyword)
+{
+  gsize n = strlen(keyword);
+  if (g_ascii_strncasecmp(p, keyword, n) != 0)
+    return FALSE;
+  gchar c = p[n];
+  return c == '\0' || g_ascii_isspace(c) || c == '(' || c == ',';
+}
+
+// Advances past a quoted or bare SQL name. A doubled quote is an escaped quote.
+static const gchar *skip_sql_name(const gchar *p)
+{
+  if (*p == '`' || *p == '"')
+  {
+    gchar q = *p++;
+    while (*p)
+    {
+      if (*p == q && *(p + 1) == q)
+        p += 2;
+      else if (*p == q)
+      {
+        p++;
+        break;
+      }
+      else
+        p++;
+    }
+    return p;
+  }
+  while (*p && !g_ascii_isspace(*p) && *p != '(')
+    p++;
+  return p;
+}
+
+static enum create_table_element classify_create_table_line(const gchar *line)
+{
+  const gchar *p = line;
+  while (g_ascii_isspace(*p))
+    p++;
+  if (keyword_at(p, "CONSTRAINT"))
+  {
+    p += strlen("CONSTRAINT");
+    while (g_ascii_isspace(*p))
+      p++;
+    p = skip_sql_name(p);
+    while (g_ascii_isspace(*p))
+      p++;
+    if (keyword_at(p, "CHECK"))
+      return CT_CHECK;
+    if (keyword_at(p, "FOREIGN"))
+      return CT_FOREIGN;
+    if (keyword_at(p, "UNIQUE"))
+      return CT_UNIQUE;
+    if (keyword_at(p, "PRIMARY"))
+      return CT_PRIMARY;
+    return CT_OTHER;
+  }
+  if (keyword_at(p, "PRIMARY"))
+    return CT_PRIMARY;
+  if (keyword_at(p, "FULLTEXT"))
+    return CT_FULLTEXT;
+  if (keyword_at(p, "SPATIAL"))
+    return CT_SPATIAL;
+  if (keyword_at(p, "UNIQUE"))
+    return CT_UNIQUE;
+  if (keyword_at(p, "KEY") || keyword_at(p, "INDEX"))
+    return CT_SECONDARY;
+  if (keyword_at(p, "FOREIGN"))
+    return CT_FOREIGN;
+  if (keyword_at(p, "CHECK"))
+    return CT_CHECK;
+  return CT_OTHER;
+}
+
+static guint create_table_element_bit(enum create_table_element kind)
+{
+  switch (kind)
+  {
+    case CT_PRIMARY:
+      return DEFER_PRIMARY;
+    case CT_UNIQUE:
+      return DEFER_UNIQUE;
+    case CT_SECONDARY:
+      return DEFER_SECONDARY;
+    case CT_FULLTEXT:
+      return DEFER_FULLTEXT;
+    case CT_SPATIAL:
+      return DEFER_SPATIAL;
+    case CT_FOREIGN:
+      return DEFER_FOREIGN;
+    case CT_CHECK:
+      return DEFER_CHECK;
+    default:
+      return 0;
+  }
+}
+
+static gboolean create_table_element_is_index(enum create_table_element kind)
+{
+  return kind == CT_PRIMARY || kind == CT_UNIQUE || kind == CT_SECONDARY || kind == CT_FULLTEXT || kind == CT_SPATIAL;
+}
+
+static void deferred_bucket_add(struct deferred_bucket *bucket, gchar *table, const gchar *line)
+{
+  if (bucket->sql == NULL)
+    bucket->sql = g_string_sized_new(64);
+  // A new ALTER TABLE for this element, so one slow type does not share the
+  // statement of the others. FULLTEXT is one index per statement. batchsize
+  // splits the other types the same way --optimize-keys-batchsize always has.
+  if (bucket->count > 0 && (bucket->separate || (optimize_keys_batchsize > 0 && bucket->count >= optimize_keys_batchsize)))
+  {
+    finish_alter_table(bucket->sql);
+    bucket->count = 0;
+  }
+  if (bucket->count == 0)
+    append_alter_table(bucket->sql, table);
+  g_string_append(bucket->sql, "\n ADD");
+  g_string_append(bucket->sql, line);
+  bucket->count++;
+}
+
+static void deferred_bucket_finish(struct deferred_bucket *bucket, GString *dest, int *flag, int bit)
+{
+  if (bucket->sql == NULL)
+    return;
+  finish_alter_table(bucket->sql);
+  g_string_append_len(dest, bucket->sql->str, bucket->sql->len);
+  g_string_free(bucket->sql, TRUE);
+  bucket->sql = NULL;
+  bucket->count = 0;
+  *flag |= bit;
+}
+
+gboolean parse_deferred_objects(const gchar *value, guint *mask, gchar **error)
+{
+  guint   parsed = 0;
+  gchar  *copy = NULL;
+  gchar **tokens = NULL;
+  guint   i = 0;
+  if (value == NULL)
+  {
+    *mask = DEFER_OBJECTS_DEFAULT;
+    return TRUE;
+  }
+  copy = g_strdup(value);
+  tokens = g_strsplit(copy, ",", -1);
+  for (i = 0; tokens[i] != NULL; i++)
+  {
+    guint bit = 0;
+    g_strstrip(tokens[i]);
+    if (tokens[i][0] == '\0')
+      continue;
+    if (!g_ascii_strcasecmp(tokens[i], "PRIMARY"))
+      bit = DEFER_PRIMARY;
+    else if (!g_ascii_strcasecmp(tokens[i], "UNIQUE"))
+      bit = DEFER_UNIQUE;
+    else if (!g_ascii_strcasecmp(tokens[i], "SECONDARY"))
+      bit = DEFER_SECONDARY;
+    else if (!g_ascii_strcasecmp(tokens[i], "FULLTEXT"))
+      bit = DEFER_FULLTEXT;
+    else if (!g_ascii_strcasecmp(tokens[i], "SPATIAL"))
+      bit = DEFER_SPATIAL;
+    else if (!g_ascii_strcasecmp(tokens[i], "FOREIGN"))
+      bit = DEFER_FOREIGN;
+    else if (!g_ascii_strcasecmp(tokens[i], "CHECK"))
+      bit = DEFER_CHECK;
+    else
+    {
+      if (error)
+        *error = g_strdup_printf("unknown element type '%s'. Known types: PRIMARY, UNIQUE, SECONDARY, FULLTEXT, SPATIAL, FOREIGN, CHECK", tokens[i]);
+      g_strfreev(tokens);
+      g_free(copy);
+      return FALSE;
+    }
+    parsed |= bit;
+  }
+  g_strfreev(tokens);
+  g_free(copy);
+  *mask = parsed;
+  return TRUE;
+}
+
+// Like global_process_create_table_statement(), but each deferred type gets its
+// own ALTER TABLE. Index types are appended to alter_table_statement (created
+// when --optimize-keys says). FOREIGN and CHECK go to
+// alter_table_constraint_statement (created after every table). A type in
+// drop_mask is removed and not added later. Types in neither mask stay inline.
+int global_process_create_table_statement_deferred(gchar *statement, GString *create_table_statement, GString *alter_table_statement, GString *alter_table_constraint_statement, gchar *real_table, guint defer_mask, guint drop_mask, gboolean table_option_modifier(GString *), const gchar *default_engine)
+{
+  int                       flag = 0;
+  gchar                   **split_file = g_strsplit(statement, "\n", -1);
+  gchar                    *autoinc_column = NULL;
+  guint                     i = 0;
+  gboolean                  engine_found = FALSE;
+  struct deferred_bucket    buckets[CT_ELEMENT_COUNT];
+  static const enum create_table_element index_order[] = {CT_PRIMARY, CT_UNIQUE, CT_SECONDARY, CT_SPATIAL, CT_FULLTEXT};
+  static const enum create_table_element constraint_order[] = {CT_CHECK, CT_FOREIGN};
+  guint                     n = 0;
+
+  memset(buckets, 0, sizeof(buckets));
+  buckets[CT_FULLTEXT].separate = TRUE;
+  while (split_file[i] && !g_strstr_len(split_file[i], -1, "("))
+    i++;
+  for (; split_file[i]; i++)
+  {
+    const gchar             *line = split_file[i];
+    enum create_table_element kind = classify_create_table_line(line);
+    guint                     bit = 0;
+    gchar                    *engine_pos = g_strrstr(line, "ENGINE=");
+    if (engine_pos)
+    {
+      gchar *engine = NULL;
+      engine_pos += 7;
+      engine_found = TRUE;
+      engine = g_strndup(engine_pos, strcspn(engine_pos, " ;,)"));
+      if (is_engine_in_list(optimize_key_engines, engine))
+        flag |= IS_TRX_TABLE;
+      g_free(engine);
+    }
+    // InnoDB requires an index on the AUTO_INCREMENT column in CREATE TABLE.
+    if (create_table_element_is_index(kind) && autoinc_column != NULL && g_strrstr(line, autoinc_column))
+      kind = CT_OTHER;
+    bit = create_table_element_bit(kind);
+    if (bit && (drop_mask & bit))
+      continue;
+    if (bit && (defer_mask & bit))
+    {
+      deferred_bucket_add(&buckets[kind], real_table, line);
+      continue;
+    }
+    if (autoinc_column == NULL && g_strrstr(line, "AUTO_INCREMENT"))
+    {
+      gchar **autoinc_split = g_strsplit(line, identifier_quote_character_str, 3);
+      if (autoinc_split[1])
+        autoinc_column = g_strdup_printf("(%c%s%c", identifier_quote_character, autoinc_split[1], identifier_quote_character);
+      g_strfreev(autoinc_split);
+    }
+    g_string_append(create_table_statement, line);
+    g_string_append_c(create_table_statement, '\n');
+  }
+  for (n = 0; n < array_elements(index_order); n++)
+    deferred_bucket_finish(&buckets[index_order[n]], alter_table_statement, &flag, IS_ALTER_TABLE_PRESENT);
+  for (n = 0; n < array_elements(constraint_order); n++)
+    deferred_bucket_finish(&buckets[constraint_order[n]], alter_table_constraint_statement, &flag, INCLUDE_CONSTRAINT);
+  if (!engine_found && is_engine_in_list(optimize_key_engines, default_engine))
+    flag |= IS_TRX_TABLE;
+  if (table_option_modifier)
+    table_option_modifier(create_table_statement);
+  g_string_replace(create_table_statement, ",\n)", "\n)", 0);
+  g_free(autoinc_column);
+  g_strfreev(split_file);
   return flag;
 }
 

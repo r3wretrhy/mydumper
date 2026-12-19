@@ -34,7 +34,8 @@ struct db_table
   gchar                      *source_table_name;
   gchar                      *table_filename;
   gchar                      *create_table_name;
-  gchar                      *engine;  // engine= of the table in the configuration file
+  gchar                      *engine;             // engine= of the table in the configuration file
+  gchar                      *deferred_objects;  // deferred-objects= of the table, or NULL to use the global list
   struct object_scope         object_to_import;
   guint64                     rows;
   guint64                     rows_inserted;

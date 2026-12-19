@@ -388,9 +388,21 @@ static gboolean parse_create_table_from_file(struct db_table *dbt, gchar *filena
           }
           else
           {
-            // Processing CREATE TABLE statement
-            int flag =  // process_create_table_statement(data->str, create_table_statement, alter_table_statement, alter_table_constraint_statement, dbt, (dbt->rows == 0 || dbt->rows >= 1000000 || skip_constraints || skip_indexes));
-                global_process_create_table_statement(data->str, create_table_statement, alter_table_statement, alter_table_constraint_statement, dbt->source_table_name ? dbt->source_table_name : dbt->create_table_name, TRUE, !dbt->object_to_import.no_constraint, table_option_modifier, default_storage_engine);
+            // Processing CREATE TABLE statement. --optimize-keys=SKIP keeps index
+            // types in CREATE TABLE. --skip-indexes / --skip-constraints drop
+            // their types instead of adding them later.
+            guint defer_mask = deferred_objects_mask;
+            guint drop_mask = 0;
+            gchar *defer_error = NULL;
+            if (dbt->deferred_objects && !parse_deferred_objects(dbt->deferred_objects, &defer_mask, &defer_error))
+              m_critical("deferred-objects for %s.%s: %s", dbt->database->target_database, dbt->source_table_name ? dbt->source_table_name : dbt->table_filename, defer_error);
+            if (!optimize_keys)
+              defer_mask &= ~(DEFER_INDEX_TYPES | DEFER_PRIMARY);
+            if (dbt->object_to_import.no_index)
+              drop_mask |= DEFER_INDEX_TYPES;
+            if (dbt->object_to_import.no_constraint)
+              drop_mask |= DEFER_CONSTRAINT_TYPES;
+            int flag = global_process_create_table_statement_deferred(data->str, create_table_statement, alter_table_statement, alter_table_constraint_statement, dbt->source_table_name ? dbt->source_table_name : dbt->create_table_name, defer_mask, drop_mask, table_option_modifier, default_storage_engine);
             if (flag & IS_TRX_TABLE)
             {
               trace("IS_TRX_TABLE: %s.%s", dbt->database->target_database, dbt->source_table_name);

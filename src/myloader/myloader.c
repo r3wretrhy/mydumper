@@ -59,6 +59,8 @@ gchar *source_db = NULL;
 gboolean                    overwrite_tables = FALSE;
 gboolean                    overwrite_unsafe = FALSE;
 gboolean                    optimize_keys = TRUE;
+guint                       deferred_objects_mask = DEFER_OBJECTS_DEFAULT;
+gchar                      *deferred_objects_str = NULL;
 enum encryption_option_mode encryption_option_mode = ENCRYPTION_OPTION_CONVERT;
 gboolean                    optimize_keys_per_table = TRUE;
 gboolean                    optimize_keys_all_tables = FALSE;
@@ -361,6 +363,7 @@ static void print_defaults_arguments()
   else
     print_string("optimize-keys", NULL);
   print_int("optimize-keys-batchsize", optimize_keys_batchsize, optimize_keys_batchsize == 0);
+  print_string("deferred-objects", deferred_objects_str ? deferred_objects_str : DEFERRED_OBJECTS_DEFAULT_STR);
   print_bool("no-schemas", no_schemas);
   print_bool("disable-redo-log", disable_redo_log);
   print_string("checksum", checksum_str);
