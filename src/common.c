@@ -2021,6 +2021,60 @@ gboolean is_check_constraint_line(const gchar *line)
   return g_ascii_strncasecmp(p, "CHECK", 5) == 0 && (g_ascii_isspace(p[5]) || p[5] == '(');
 }
 
+// Extracts the ENGINE=<name> value from a SHOW CREATE TABLE options line
+// (starting with ')'), ignoring quoted strings such as table COMMENT='...'
+// and compound option names such as SECONDARY_ENGINE=.
+static gchar *parse_table_options_engine(const gchar *line)
+{
+  const gchar *p = line;
+  if (!p || *p != ')')
+    return NULL;
+  p++;
+  while (*p)
+  {
+    if (*p == '\'' || *p == '"')
+    {
+      gchar q = *p++;
+      while (*p)
+      {
+        if (*p == '\\' && p[1])
+          p += 2;
+        else if (*p == q)
+        {
+          if (p[1] == q)
+            p += 2;
+          else
+          {
+            p++;
+            break;
+          }
+        }
+        else
+          p++;
+      }
+      continue;
+    }
+    if (g_ascii_strncasecmp(p, "ENGINE", 6) == 0 &&
+        !(g_ascii_isalnum(p[-1]) || p[-1] == '_'))
+    {
+      const gchar *q = p + 6;
+      while (*q == ' ' || *q == '\t')
+        q++;
+      if (*q == '=')
+      {
+        q++;
+        while (*q == ' ' || *q == '\t')
+          q++;
+        gsize len = strcspn(q, " \t;,)'\"");
+        if (len > 0)
+          return g_strndup(q, len);
+      }
+    }
+    p++;
+  }
+  return NULL;
+}
+
 // default_engine is the engine the table is created with when the statement
 // has no ENGINE= (SHOW CREATE TABLE omits it in ANSI mode, #2301): the target's
 // default_storage_engine. NULL when unknown.
@@ -2036,7 +2090,6 @@ int global_process_create_table_statement(gchar *statement, GString *create_tabl
   append_alter_table(alter_table_constraint_statement, real_table);
   int      fulltext_counter = 0;
   int      i = 0;
-  gchar   *engine_pos = NULL;
   gboolean engine_found = FALSE;
   guint    index_in_alter_counter = 0;
   while (!g_strstr_len(split_file[i], -1, "("))
@@ -2095,15 +2148,16 @@ int global_process_create_table_statement(gchar *statement, GString *create_tabl
         g_string_append_c(create_table_statement, '\n');
       }
     }
-    engine_pos = g_strrstr(split_file[i], "ENGINE=");
-    if (engine_pos)
+    if (!engine_found && split_file[i][0] == ')')
     {
-      engine_pos += 7;
-      engine_found = TRUE;
-      gchar *engine = g_strndup(engine_pos, strcspn(engine_pos, " ;,)"));
-      if (is_engine_in_list(optimize_key_engines, engine))
-        flag |= IS_TRX_TABLE;
-      g_free(engine);
+      gchar *engine = parse_table_options_engine(split_file[i]);
+      if (engine)
+      {
+        engine_found = TRUE;
+        if (is_engine_in_list(optimize_key_engines, engine))
+          flag |= IS_TRX_TABLE;
+        g_free(engine);
+      }
     }
   }
   if (!engine_found && is_engine_in_list(optimize_key_engines, default_engine))

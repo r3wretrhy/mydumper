@@ -52,6 +52,11 @@ int main(void)
   g_assert_true(process(COLUMNS ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;\n", NULL) & IS_TRX_TABLE);
   g_assert_true(process(COLUMNS ") ENGINE=rocksdb DEFAULT CHARSET=utf8mb4;\n", NULL) & IS_TRX_TABLE);
   g_assert_true(process(COLUMNS ") ENGINE=InnoDB;\n", NULL) & IS_TRX_TABLE);
+  g_assert_true(process(COLUMNS ") engine=InnoDB;\n", NULL) & IS_TRX_TABLE);
+  // SECONDARY_ENGINE and comments must not override the table's ENGINE= or default_engine
+  g_assert_true(process("CREATE TABLE `t` (\n  `a` int COMMENT 'ENGINE=MyISAM'\n) ENGINE=InnoDB SECONDARY_ENGINE=RAPID;\n", NULL) & IS_TRX_TABLE);
+  g_assert_false(process("CREATE TABLE `t` (\n  `a` int\n) ENGINE=MyISAM COMMENT='ENGINE=InnoDB';\n", NULL) & IS_TRX_TABLE);
+  g_assert_true(process("CREATE TABLE `t` (\n  `a` int COMMENT 'ENGINE=MyISAM'\n);\n", "InnoDB") & IS_TRX_TABLE);
   g_assert_false(process(COLUMNS ") ENGINE=MyISAM DEFAULT CHARSET=utf8mb4;\n", "InnoDB") & IS_TRX_TABLE);
   // Without ENGINE= the default engine decides
   g_assert_true(process(ANSI_COLUMNS ");\n", "InnoDB") & IS_TRX_TABLE);
