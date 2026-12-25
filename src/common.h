@@ -97,6 +97,24 @@
 #define PER_TABLE_FALSE GINT_TO_POINTER(1)
 #define PER_TABLE_TRUE GINT_TO_POINTER(2)
 
+// Element types myloader can leave out of CREATE TABLE and add with ALTER TABLE.
+// UNIQUE is not in the default: it is created with the table, so a duplicate
+// fails while the rows are loaded. SECONDARY is a non-unique KEY or INDEX.
+#define DEFER_PRIMARY (1u << 0)
+#define DEFER_UNIQUE (1u << 1)
+#define DEFER_SECONDARY (1u << 2)
+#define DEFER_FULLTEXT (1u << 3)
+#define DEFER_SPATIAL (1u << 4)
+#define DEFER_FOREIGN (1u << 5)
+#define DEFER_CHECK (1u << 6)
+#define DEFER_OBJECTS_DEFAULT (DEFER_SECONDARY | DEFER_FULLTEXT | DEFER_SPATIAL | DEFER_FOREIGN)
+// --skip-indexes removes these. PRIMARY is not a secondary index.
+#define DEFER_INDEX_TYPES (DEFER_UNIQUE | DEFER_SECONDARY | DEFER_FULLTEXT | DEFER_SPATIAL)
+// --skip-constraints removes these.
+#define DEFER_CONSTRAINT_TYPES (DEFER_FOREIGN | DEFER_CHECK)
+#define DEFERRED_OBJECTS "deferred-objects"
+#define DEFERRED_OBJECTS_DEFAULT_STR "SECONDARY,FULLTEXT,SPATIAL,FOREIGN"
+
 extern GList                      *ignore_errors_list;
 extern GHashTable                 *ignore_errors_set;
 extern gboolean                    ignore_all_errors;
@@ -257,6 +275,11 @@ gboolean      is_engine_in_list(GList *engines, const gchar *engine);
 void          set_create_table_engine(GString *statement, const gchar *engine);
 gboolean      is_check_constraint_line(const gchar *line);
 int           global_process_create_table_statement(gchar *statement, GString *create_table_statement, GString *alter_table_statement, GString *alter_table_constraint_statement, gchar *real_table, gboolean split_indexes, gboolean keep_check_constraints, gboolean table_option_modifier(GString *), const gchar *default_engine);
+// defer_mask: types moved to their own ALTER TABLE. drop_mask: types omitted.
+// Index types go to alter_table_statement, FOREIGN and CHECK to alter_table_constraint_statement.
+// An index whose column is the AUTO_INCREMENT column stays in CREATE TABLE.
+gboolean      parse_deferred_objects(const gchar *value, guint *mask, gchar **error);
+int           global_process_create_table_statement_deferred(gchar *statement, GString *create_table_statement, GString *alter_table_statement, GString *alter_table_constraint_statement, gchar *real_table, guint defer_mask, guint drop_mask, gboolean table_option_modifier(GString *), const gchar *default_engine);
 void          parse_object_scope(struct object_scope *object_to_export, gchar *val);
 gchar        *build_dbt_key(gchar *a, gchar *b);
 gchar        *build_config_file_dbt_key(const gchar *a, const gchar *b);

@@ -219,6 +219,19 @@ gboolean arguments_callback(const gchar *option_name, const gchar *value, gpoint
     aws_session_command_append(value);
     return TRUE;
   }
+  else if (!g_strcmp0(option_name, "--deferred-objects"))
+  {
+    gchar *defer_error = NULL;
+    if (!parse_deferred_objects(value ? value : "", &deferred_objects_mask, &defer_error))
+    {
+      g_critical("--deferred-objects: %s", defer_error);
+      g_free(defer_error);
+      return FALSE;
+    }
+    g_free(deferred_objects_str);
+    deferred_objects_str = g_strdup(value ? value : "");
+    return TRUE;
+  }
 
   return common_arguments_callback(option_name, value, data, error);
 }
@@ -293,6 +306,14 @@ static GOptionEntry execution_entries[] = {
         NULL},
     {"optimize-keys-batchsize", 0, 0, G_OPTION_ARG_INT, &optimize_keys_batchsize,
         "Limits the amount of indexes per ALTER TABLE statement that adds the indexes, defaults: 0 (unlimited)", NULL},
+    {"deferred-objects", 0, 0, G_OPTION_ARG_CALLBACK, &arguments_callback,
+        "Comma-separated element types left out of CREATE TABLE and added later, each type in its own ALTER TABLE. "
+        "Types: PRIMARY, UNIQUE, SECONDARY, FULLTEXT, SPATIAL, FOREIGN, CHECK. A type that is not listed stays in CREATE TABLE. "
+        "Index types are added at the --optimize-keys moment; FOREIGN and CHECK after all tables. "
+        "Default: " DEFERRED_OBJECTS_DEFAULT_STR ". "
+        "--optimize-keys=SKIP leaves index types in CREATE TABLE. "
+        "--skip-indexes drops UNIQUE, SECONDARY, FULLTEXT and SPATIAL. --skip-constraints drops FOREIGN and CHECK",
+        NULL},
     {"no-schemas", 0, 0, G_OPTION_ARG_NONE, &no_schemas,
         "Do not import table schemas and triggers ", NULL},
     {"disable-redo-log", 0, 0, G_OPTION_ARG_NONE, &disable_redo_log,

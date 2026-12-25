@@ -138,6 +138,7 @@ gboolean append_new_db_table(struct db_table **p_dbt, struct database *_database
       o->no_constraint = per_table_setting(SKIP_CONSTRAINTS, config_file_dbt_key, any_db_config_file_dbt_key, any_table_config_file_dbt_key, o->no_constraint || skip_constraints);
       o->no_data = per_table_setting(NO_DATA, config_file_dbt_key, any_db_config_file_dbt_key, any_table_config_file_dbt_key, o->no_data || no_data);
       dbt->engine = m_coalesce_hash(g_hash_table_lookup(conf_per_table, ENGINE), config_file_dbt_key, any_db_config_file_dbt_key, any_table_config_file_dbt_key);
+      dbt->deferred_objects = m_coalesce_hash(g_hash_table_lookup(conf_per_table, DEFERRED_OBJECTS), config_file_dbt_key, any_db_config_file_dbt_key, any_table_config_file_dbt_key);
 
       dbt->current_threads = 0;
       dbt->max_threads = max_threads_per_table > num_threads ? num_threads : max_threads_per_table;

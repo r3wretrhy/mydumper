@@ -11,6 +11,10 @@ user = root
 password = p455w0rd
 database = new_db
 optimize-keys = AFTER_IMPORT_PER_TABLE
+# Element types left out of CREATE TABLE and added later, each in its own
+# ALTER TABLE. Types not listed stay in CREATE TABLE.
+# Default: SECONDARY,FULLTEXT,SPATIAL,FOREIGN
+# deferred-objects = UNIQUE,SECONDARY,FULLTEXT,SPATIAL,FOREIGN
 
 # Aurora MySQL 5.7 and some AWS-managed engines reject SQL_LOG_BIN=0.
 # Use this when restoring into Aurora instead of --enable-binlog. 
